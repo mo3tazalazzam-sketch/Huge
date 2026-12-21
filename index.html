@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>فرقع البالونات</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1d3b72;font-family:system-ui,sans-serif;color:#fff}
+canvas{display:block;width:100%;height:100%}
+#score{position:fixed;top:calc(12px + env(safe-area-inset-top));right:16px;font-size:32px;font-weight:800;text-shadow:0 2px 6px #000}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;padding:24px}
+h1{font-size:42px;margin:0}
+button{font:800 28px system-ui;padding:16px 48px;border:0;border-radius:99px;background:#ffd23f;color:#1d3b72}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="score"></div>
+<div id="start">
+  <h1>🎈 فرقع البالونات</h1>
+  <p id="msg">ضع الهاتف أمامك وحرّك يديك لتفرقع البالونات</p>
+  <button id="go">العب</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),g=cv.getContext('2d');
+const video=document.createElement('video');video.muted=true;video.playsInline=true;
+const W=96,H=128,small=document.createElement('canvas');small.width=W;small.height=H;
+const sg=small.getContext('2d',{willReadFrequently:true});
+const colors=['#ff4d6d','#ffd23f','#3ddc97','#4cc9f0','#b388ff'];
+let prev,balloons=[],bits=[],score=0,audio,last=0;
+
+function resize(){cv.width=innerWidth;cv.height=innerHeight}
+addEventListener('resize',resize);resize();
+
+// رسم الفيديو مقلوبًا كالمرآة مع ملء الشاشة
+function mirror(ctx,w,h){
+  const s=Math.max(w/video.videoWidth,h/video.videoHeight),vw=video.videoWidth*s,vh=video.videoHeight*s;
+  ctx.save();ctx.translate(w,0);ctx.scale(-1,1);
+  ctx.drawImage(video,(w-vw)/2,(h-vh)/2,vw,vh);ctx.restore();
+}
+function pop(){
+  const o=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;
+  o.frequency.setValueAtTime(600,t);o.frequency.exponentialRampToValueAtTime(100,t+.12);
+  v.gain.setValueAtTime(.3,t);v.gain.exponentialRampToValueAtTime(.001,t+.12);
+  o.connect(v).connect(audio.destination);o.start();o.stop(t+.12);
+}
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  if(video.readyState<2)return;
+  const w=cv.width,h=cv.height;
+  // نفس القص المستخدم في الشاشة لكن بدقة صغيرة
+  small.height=H;small.width=Math.round(H*w/h);
+  mirror(sg,small.width,H);
+  const d=sg.getImageData(0,0,small.width,H).data;
+  mirror(g,w,h);
+
+  if(balloons.length<5&&Math.random()<dt*1.5){
+    const r=Math.min(w,h)*.11;
+    balloons.push({x:r+Math.random()*(w-2*r),y:h+r,r,v:h*(.08+Math.random()*.08),c:colors[Math.random()*5|0],age:0});
+  }
+  balloons=balloons.filter(b=>{
+    b.y-=b.v*dt;b.age+=dt;
+    if(prev&&prev.length===d.length&&b.age>.6){
+      const cx=b.x*small.width/w|0,cy=b.y*H/h|0,rr=Math.max(3,b.r*H/h|0);
+      let moved=0,total=0;
+      for(let y=cy-rr;y<=cy+rr;y++)for(let x=cx-rr;x<=cx+rr;x++){
+        if(x<0||y<0||x>=small.width||y>=H)continue;
+        const i=(y*small.width+x)*4;total++;
+        if(Math.abs(d[i]-prev[i])+Math.abs(d[i+1]-prev[i+1])+Math.abs(d[i+2]-prev[i+2])>90)moved++;
+      }
+      if(total&&moved/total>.2){
+        score++;$('score').textContent='⭐ '+score;pop();
+        for(let k=0;k<14;k++)bits.push({x:b.x,y:b.y,dx:Math.cos(k*.45)*260,dy:Math.sin(k*.45)*260,c:b.c,t:.5});
+        return false;
+      }
+    }
+    g.fillStyle=b.c;g.beginPath();g.ellipse(b.x,b.y,b.r*.85,b.r,0,0,7);g.fill();
+    g.fillStyle='#fff8';g.beginPath();g.arc(b.x-b.r*.3,b.y-b.r*.4,b.r*.18,0,7);g.fill();
+    g.strokeStyle='#fff';g.beginPath();g.moveTo(b.x,b.y+b.r);g.lineTo(b.x,b.y+b.r*1.6);g.stroke();
+    return b.y>-b.r;
+  });
+  bits=bits.filter(p=>{
+    p.x+=p.dx*dt;p.y+=p.dy*dt;p.t-=dt;
+    g.fillStyle=p.c;g.beginPath();g.arc(p.x,p.y,7,0,7);g.fill();
+    return p.t>0;
+  });
+  prev=d;
+}
+$('go').onclick=async()=>{
+  audio=new AudioContext();
+  try{
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});
+    await video.play();
+  }catch(e){$('msg').textContent='اسمح للتطبيق باستخدام الكاميرا ثم اضغط العب';return}
+  $('start').remove();$('score').textContent='⭐ 0';
+  requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
